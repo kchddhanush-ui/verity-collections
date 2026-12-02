@@ -102,6 +102,7 @@ test("extension connection, automatic save, queue, pause and sender checks", asy
         return tab;
       },
       get: async id => {
+        if (id === 4 || id === 5) return { id, url: "http://127.0.0.1:5173/" }; // open Lawcovery tabs
         const tab = courtTabs.find(tab => tab.id === id);
         if (!tab) throw new Error("Tab unavailable");
         return tab;

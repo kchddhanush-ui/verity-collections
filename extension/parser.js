@@ -59,7 +59,10 @@
       .map((tr) => [...tr.querySelectorAll("td")].map(text))
       .filter((r) => r.length);
   }
+  // Why the last opened case page could not be read (for error messages).
+  let lastMissing = null;
   function extract(doc, isVisible = visible) {
+    lastMissing = null;
     const tables = [...doc.querySelectorAll(".case_details_table")].filter(
       isVisible,
     );
@@ -82,8 +85,10 @@
       "disposal date": "disposal_date",
       "nature of disposal": "nature_of_disposal",
     };
+    // Labels are usually <th>, but some courts (e.g. Bengaluru Mayo Hall) put
+    // "Case Status" and "Nature of Disposal" in a <td> before the value cell.
     for (const th of root.querySelectorAll(
-      ".case_details_table th, .case_status_table th",
+      ".case_details_table th, .case_status_table th, .case_status_table td",
     )) {
       const label = text(th)
         .toLowerCase()
@@ -97,12 +102,18 @@
       // ("12th January 2024 Date Not Updated"). Keep only a real date.
       if (/_date$/.test(field)) value = value.replace(/\(?\s*date\s+not\s+updated\s*\)?/gi, "").trim();
       // "-", "---", "—" and similar mean "not recorded".
-      if (value && !/^[\s'"\-—–.]+$/.test(value)) data[field] = value;
+      // Mayo Hall writes the status as "Case disposed".
+      if (field === "case_status" && /^case\s+disposed$/i.test(value)) value = "Disposed";
+      if (value && !/^[\s'"\-—–.]+$/.test(value) && !data[field]) data[field] = value;
     }
+    // Some courts put a "View QR Code or Cause Title" link right after the
+    // CNR in the same cell, so the text reads "WBCS025015092026View QR…":
+    // match the CNR without requiring a word boundary after it.
+    const cnrPattern = /(?<![A-Z0-9])[A-Z]{4}[A-Z0-9]{2}\d{10}(?!\d)/;
     const cnrCell = [...table.querySelectorAll("th")].find(
-      (th) => text(th).toLowerCase() === "cnr number",
+      (th) => /^cnr\s*(?:number|no\.?)$/.test(text(th).toLowerCase().replace(/\s*:\s*$/, "")),
     )?.nextElementSibling;
-    const cnr = text(cnrCell).match(/\b[A-Z]{4}\d{12}\b/)?.[0];
+    const cnr = text(cnrCell).match(cnrPattern)?.[0];
     data.court = text(root.querySelector("#chHeading, h2"));
     for (const [key, selector] of [
       ["petitioners", ".Petitioner_Advocate_table li"],
@@ -130,13 +141,33 @@
       data.case_status = "Disposed";
     else if (!data.case_status && /['"]Pending['"]/.test(statusLink))
       data.case_status = "Pending";
-    if (
-      !cnr ||
-      !data.registration_number ||
-      !data.court ||
-      (!data.case_stage && !data.case_status)
-    )
-      return null;
+    // Newly filed cases in some courts (e.g. Calcutta) show Case Stage "---"
+    // and no Case Status row, only "Case is not allocated to court". With no
+    // decision or disposal recorded the case is pending, so save it as such.
+    if (!data.case_stage && !data.case_status && cnr && data.registration_number &&
+        !data.decision_date && !data.disposal_date && !data.nature_of_disposal &&
+        root.querySelector(".case_status_table"))
+      data.case_status = "Pending";
+    // Disposed cases in some courts (e.g. Bengaluru Mayo Hall) show a decision
+    // or disposal date but no Case Stage and no Case Status row. A recorded
+    // decision/disposal means the case is disposed.
+    if (!data.case_stage && !data.case_status && cnr && data.registration_number &&
+        (data.decision_date || data.disposal_date || data.nature_of_disposal))
+      data.case_status = "Disposed";
+    if (!data.court_number_judge) {
+      const judge = [...root.querySelectorAll(".case_status_table th, .case_status_table td")]
+        .find((cell) => /judge/i.test(text(cell)) && !/^court number and judge$/i.test(text(cell).replace(/\s*:\s*$/, "")));
+      const value = text(judge?.nextElementSibling);
+      if (value && !/^[\s'"\-—–.]+$/.test(value) && value.length <= 300) data.court_number_judge = value;
+    }
+    const missing = [
+      !cnr && "CNR number",
+      !data.registration_number && "registration number",
+      !data.court && "court name",
+      !data.case_stage && !data.case_status && "case stage or status",
+    ].filter(Boolean);
+    lastMissing = missing.length ? { cnr: cnr || null, missing } : null;
+    if (missing.length) return null;
     return { cnr, data, source_url: source, parser_version: version };
   }
   function extractSearch(doc, isVisible = visible) {
@@ -167,7 +198,7 @@
       const cnr = row
         .querySelector('a[onclick*="viewHistory"]')
         ?.getAttribute("onclick")
-        ?.match(/['"]([A-Z]{4}\d{12})['"]/)?.[1];
+        ?.match(/['"]([A-Z]{4}[A-Z0-9]{2}\d{10})['"]/)?.[1];
       const reference = text(cells[1]),
         parts = reference.match(/^(.*?)\/(\d+)\/(\d{4})$/);
       if (!cnr || !parts || !court || seen.has(cnr)) {
@@ -245,5 +276,5 @@
       entries,
     };
   }
-  globalThis.VerityParser = { extract, extractSearch, visible, version };
+  globalThis.VerityParser = { extract, extractSearch, visible, version, get lastMissing() { return lastMissing; } };
 })();

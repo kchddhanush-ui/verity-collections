@@ -28,3 +28,14 @@ export function mergePortfolio(details, listings) {
       Date.parse(a.last_checked_at || a.last_listed_at),
   );
 }
+
+// A private complaint (P.C.R.) that eCourts shows as disposed. Search-result
+// rows carry the type only in their reference ("P.C.R./52452/2026").
+const PCR = /^\s*P\.?\s*C\.?\s*R\b/i;
+export const isDisposedPcr = (item) =>
+  (PCR.test(item.data?.case_type || "") || PCR.test(item.data?.case_reference || "")) &&
+  String(item.data?.case_status || "").trim().toLowerCase() === "disposed";
+
+// Workspaces can leave disposed P.C.R.s out of the portfolio (nothing is deleted).
+export const visibleCases = (cases, workspace) =>
+  workspace?.hide_disposed_pcr ? cases.filter((item) => !isDisposedPcr(item)) : cases;

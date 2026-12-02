@@ -140,6 +140,15 @@ const closureDate = (item, today) =>
 // step, not a resolution, so it must not count toward time to disposal: in
 // the live portfolio 340 of 415 P.C.R. disposals were same-day, which pulled
 // the average from ~11 months down to under 4.
+// How a disposed private complaint ended, read by the extension from its final
+// order: "converted" means it continues as a C.C. (still outstanding).
+export function disposalOutcomeLabel(data) {
+  const outcome = data?.disposal_outcome;
+  if (outcome === "converted") return "CONVERTED TO C.C.";
+  if (outcome === "closed") return `CLOSED - ${tidy(data?.disposal_reason || "").toUpperCase() || "SEE ORDER"}`;
+  if (outcome === "unclear" || outcome === "unavailable") return "ORDER NOT RECOGNISED";
+  return "";
+}
 export const TAT_EXCLUDED_TYPES = new Set(["P.C.R."]);
 export const countsTowardTat = (item) => !TAT_EXCLUDED_TYPES.has(caseType(item));
 // Filing -> disposal in days for a disposed case, or null when it has no
@@ -338,7 +347,9 @@ export function buildAnalytics(
   }
   for (const item of disposed) {
     const label =
-      tidy(item.data?.nature_of_disposal).toUpperCase() || "Not recorded";
+      tidy(item.data?.nature_of_disposal).toUpperCase() ||
+      disposalOutcomeLabel(item.data) ||
+      "Not recorded";
     disposalTypes.set(label, (disposalTypes.get(label) || 0) + 1);
   }
   const trend = Array.from({ length: months }, (_, i) => ({

@@ -1,6 +1,7 @@
 // Exports your workspace data for the offline demo build.
 //
-//   npm run demo:export
+//   npm run demo:export              (every workspace you belong to)
+//   npm run demo:export -- Werize    (only the named workspace)
 //
 // Signs in to Supabase as you (email + password typed here, never stored or
 // printed) and saves everything the workspace shows to demo/demo-data.json.
@@ -48,8 +49,15 @@ const password = await ask("Password: ", { hidden: true });
 const { data: auth, error: authError } = await supabase.auth.signInWithPassword({ email, password });
 if (authError) { console.error(`Sign-in failed: ${authError.message}`); process.exit(1); }
 
-const { data: workspaces, error: wsError } = await supabase.from("workspaces").select("id,name,created_at").order("created_at");
+const { data: allWorkspaces, error: wsError } = await supabase.from("workspaces").select("id,name,created_at,hide_disposed_pcr").order("created_at");
 if (wsError) throw wsError;
+const only = process.argv[2]?.trim().toLowerCase();
+const workspaces = only ? allWorkspaces.filter((w) => w.name.trim().toLowerCase() === only) : allWorkspaces;
+if (!workspaces.length) {
+  console.error(`No workspace named "${process.argv[2]}". You have: ${allWorkspaces.map((w) => w.name).join(", ")}`);
+  await supabase.auth.signOut();
+  process.exit(1);
+}
 console.log(`Signed in as ${auth.user.email}. Exporting ${workspaces.length} workspace(s)…`);
 
 const data = { exportedAt: new Date().toISOString(), user: { email: auth.user.email, name: auth.user.user_metadata?.full_name || "" }, workspaces, tables: {} };

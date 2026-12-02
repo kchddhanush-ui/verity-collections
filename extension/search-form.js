@@ -19,6 +19,13 @@
     }
   }
 
+  // Chrome may freeze a background tab (Energy Saver, tab freezing), which
+  // stops eCourts and this script until someone looks at the tab. Pages that
+  // hold a Web Lock are not frozen, so hold one for the life of this page.
+  try {
+    navigator.locks?.request(`lawcovery-court-page-${pageId}`, () => new Promise(() => {})).catch(() => {});
+  } catch { /* Not available: the worker's timeout still reports a stalled tab. */ }
+
   let prepared;
   let challenge;
   let submitting = false;
@@ -167,13 +174,15 @@
         const alert = visibleAlert();
         const changedText = area?.textContent !== oldText ? area?.textContent || "" : "";
         const message = (alert !== oldAlert ? alert : "") + " " + changedText;
-        if (/no (?:matching |case )?(?:records?|cases?|results?)(?: were)? found/i.test(message))
-          return { message: "No matching cases found in eCourts." };
+        // eCourts words an empty result several ways: "No records found",
+        // "Record not found", "Records Not Found", "No data found".
+        if (/no (?:matching |case )?(?:records?|cases?|results?|data)(?: were)? found|records? not found|cases? not found|data not found/i.test(message))
+          return { message: "No matching cases found in eCourts. Check the party name spelling as it appears in court records." };
         if ((alert && alert !== oldAlert) || /invalid captcha|captcha.*(?:incorrect|invalid|mismatch)/i.test(changedText))
           throw new Error("eCourts rejected the search. Get a new CAPTCHA or open the court tab to see the message.");
         return null;
-      }, 20000);
-      if (!outcome) throw new Error("eCourts did not confirm the result. Check the court tab before searching again.");
+      }, 45000); // Busy courts (e.g. Bengaluru Mayo Hall) can take well over 20 seconds.
+      if (!outcome) throw new Error("eCourts did not answer within 45 seconds. Open the court tab: if results are showing there, they are saved automatically; otherwise get a new CAPTCHA and search again.");
       const result = outcome.capture
         ? await VerityCapture.save(outcome.capture, true, crypto.randomUUID())
         : outcome;
@@ -259,6 +268,16 @@
     challenge = undefined;
     selected.length = index;
 
+    // eCourts remembers the last state, district and complex in its session
+    // and fills them in itself. When the requested value is already selected
+    // and its dependent list is already loaded, use that list: changing to the
+    // same value again makes eCourts skip the reload, so waiting for a fresh
+    // list would hang.
+    if (select.value === value && index < ids.length - 1 && options(index + 1).length) {
+      selected.push(value);
+      return { options: options(index + 1) };
+    }
+
     // Wait for the portal to replace the dependent choices. Never return stale options.
     const next = field(index + 1);
     const oldOptions = new Set(next?.options || []);
@@ -269,15 +288,30 @@
       assertSelections();
       return {};
     }
-    const loaded = await waitFor(() => {
+    const oldAlert = visibleAlert();
+    const nextList = () => {
       assertSelections();
       const current = field(index + 1);
       const choices = options(index + 1);
       const usable = [...(current?.options || [])].filter((option) => !option.disabled && option.value && option.value !== "0");
-      return choices.length && usable.every((option) => !oldOptions.has(option)) ? { options: choices } : null;
-    });
+      if (choices.length && usable.every((option) => !oldOptions.has(option))) return { options: choices };
+      const alert = visibleAlert();
+      if (alert && alert !== oldAlert) throw new Error(`eCourts: ${alert.slice(0, 200)}`);
+      return null;
+    };
+    // eCourts is often slow to answer. Wait, ask once more, then wait again
+    // before giving up (about 30 seconds in all).
+    let loaded = await waitFor(nextList, 8000);
+    if (!loaded && select.value === value && options(index + 1).length) {
+      // eCourts kept the list it already had for this choice.
+      return { options: options(index + 1) };
+    }
+    if (!loaded) {
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      loaded = await waitFor(nextList, 18000);
+    }
     if (loaded) return loaded;
-    throw new Error("eCourts did not load the next court list. Start a new search or open eCourts directly.");
+    throw new Error("eCourts did not send the court list in time. Its session may have expired: click Start over, and if it happens again, reload the eCourts tab.");
   }
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {

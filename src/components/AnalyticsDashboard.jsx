@@ -36,10 +36,6 @@ const inrCompact = (value) => {
   return inr(amount);
 };
 
-// Recovery rate (%) shown on the overall NPA recovery card. null = use the
-// rate computed from imported loan data.
-const RECOVERY_RATE_OVERRIDE = 42;
-
 function RecoveryPanel({ recovery, filtered }) {
   if (!recovery.caseCount)
     return (
@@ -475,15 +471,7 @@ export function AnalyticsDashboard({ cases, onDrillDown }) {
   const nbw = useMemo(() => nbwInsight(scoped), [scoped]);
   const series = useMemo(() => activitySeries(scoped, { granularity, year }), [scoped, granularity, year]);
   const advocates = useMemo(() => advocatePerformance(scoped), [scoped]);
-  const recovery = useMemo(() => {
-    const computed = recoveryAnalytics(scoped);
-    // Overall (unfiltered) view shows the set recovery rate instead of the rate
-    // computed from imported loan data. Set RECOVERY_RATE_OVERRIDE to null to
-    // show the imported figures again.
-    if (RECOVERY_RATE_OVERRIDE == null || courtQuery.trim() || year || !computed.totalLoan) return computed;
-    const recovered = Math.round((computed.totalLoan * RECOVERY_RATE_OVERRIDE) / 100);
-    return { ...computed, percentage: RECOVERY_RATE_OVERRIDE, totalRecovered: recovered, outstanding: computed.totalLoan - recovered };
-  }, [scoped, courtQuery, year]);
+  const recovery = useMemo(() => recoveryAnalytics(scoped), [scoped]);
 
   const open = (items) => onDrillDown({ cases: items });
   // Present: show the dashboard full screen, like the legal and recovery flow.

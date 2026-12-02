@@ -46,8 +46,12 @@ export function CourtPartySearch({ dashboardPayload, onSaved, onCaptureChallenge
 
   async function openCourt(reloadExisting = false, restoreSearch = false) {
     const ping = await extensionRequest("PING");
+    // After the extension is reloaded, this tab's old connection to it stops
+    // working until the page is refreshed: the ping then comes back as an error.
+    if (ping?.error)
+      throw new Error("Lawcovery lost its connection to the Chrome extension (it was reloaded or updated). Refresh this page to reconnect.");
     if (!ping?.editableCourtSearch)
-      throw new Error("Reload Lawcovery Case Capture 1.10.0 in Chrome and refresh Lawcovery.");
+      throw new Error(`Chrome is running ${ping?.version ? `Lawcovery Case Capture ${ping.version}` : "an older Lawcovery extension"}. Reload it in chrome://extensions, then refresh this page.`);
     const result = await extensionRequest("PARTY_SEARCH", {
       ...dashboardPayload(), step: "open", reloadExisting, restoreSearch,
     });
@@ -68,6 +72,13 @@ export function CourtPartySearch({ dashboardPayload, onSaved, onCaptureChallenge
       setChoices([options]);
       setCriteria(initialCriteria);
       setStarted(true);
+    });
+  }
+
+  function openDirect() {
+    run(async () => {
+      const result = await extensionRequest("FOCUS_COURT");
+      if (result?.error) throw new Error(result.error);
     });
   }
 
@@ -153,6 +164,13 @@ export function CourtPartySearch({ dashboardPayload, onSaved, onCaptureChallenge
       <p className="panel-kicker">ECOURTS SEARCH</p>
       <h2 id="court-party-title">Search by party name</h2>
       <p className="cx-intro">Pick the court, enter the party name and type the CAPTCHA. Results save to this workspace automatically.</p>
+      <div className="court-direct">
+        <div>
+          <strong>Or search directly on eCourts</strong>
+          <p>Use the eCourts page as usual: choose the court, enter the party name and CAPTCHA, and press Go. Lawcovery saves the result list automatically and then fetches each case's details. Keep the eCourts tab open while it runs.</p>
+        </div>
+        <button className="btn btn-primary" type="button" disabled={busy} onClick={openDirect}>Open eCourts search</button>
+      </div>
       {started && (
         <div className="court-location-fields">
           {choices.map((options, index) => (

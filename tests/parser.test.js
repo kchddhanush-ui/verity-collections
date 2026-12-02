@@ -107,3 +107,34 @@ test("'Date Not Updated' and dash placeholders are not saved as values", () => {
   const r2 = VerityParser.extract(d2, () => true);
   assert.ok(!r2 || !("case_stage" in r2.data));
 });
+
+test("CNR is read when a QR / Cause Title link follows it in the same cell", () => {
+  const d = doc();
+  const th = [...d.querySelectorAll(".case_details_table th")].find((cell) => /cnr number/i.test(cell.textContent));
+  th.textContent = "CNR Number :";
+  th.nextElementSibling.innerHTML =
+    '<span>WBCS025015092026</span><a href="#">View QR Code or Cause Title</a>';
+  assert.equal(VerityParser.extract(d, () => true).cnr, "WBCS025015092026");
+});
+
+test("a new case with stage '---' and no status row (not allocated to court) is saved as Pending", () => {
+  const d = doc();
+  d.querySelector(".case_status_table tbody").innerHTML =
+    `<tr><th>First Hearing Date</th><td rowspan="2">Date Not Updated</td></tr><tr><th>Next Hearing Date</th></tr>` +
+    `<tr><th>Case Stage</th><td>---</td></tr><tr><td>News and Events and Judge</td><td>Case is not allocated to court</td></tr>`;
+  const result = VerityParser.extract(d, () => true);
+  assert.equal(result.data.case_stage, undefined);
+  assert.equal(result.data.case_status, "Pending");
+  assert.equal(result.data.court_number_judge, "Case is not allocated to court");
+});
+test("a case with a disposal or decision date but no stage or status row is saved as Disposed, not Pending", () => {
+  const d = doc();
+  d.querySelector(".case_status_table tbody").innerHTML =
+    `<tr><th>Case Stage</th><td>---</td></tr><tr><th>Disposal Date</th><td>08-10-2026</td></tr>`;
+  assert.equal(VerityParser.extract(d, () => true).data.case_status, "Disposed");
+  d.querySelector(".case_status_table tbody").innerHTML =
+    `<tr><th>First Hearing Date</th><td>01st April 2026</td></tr><tr><th>Decision Date</th><td>08th July 2026</td></tr>`;
+  const decided = VerityParser.extract(d, () => true);
+  assert.equal(decided.data.case_status, "Disposed");
+  assert.equal(decided.data.decision_date, "08th July 2026");
+});

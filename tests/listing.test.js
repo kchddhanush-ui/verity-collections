@@ -212,3 +212,26 @@ test("search ingestion is audited, idempotent, tenant-scoped and does not overwr
     await db.close();
   }
 });
+test("courts with a letter in the establishment code (e.g. KABC0C, Mayo Hall) are captured", () => {
+  const doc = parseHTML(
+    `<html><body><div id="res_party"><h3 id="courtSummary">Total Number of Establishments in Court Complex : 1 | Total number of cases : 1</h3><table id="dispTable"><tbody><tr><th id="td_court_name_8">ADDL. CHIEF METROPOLITAN MAGISTRATES, MAYO HALL, BENGALURU</th></tr><tr><td>1</td><td>C.C./68422/2026</td><td>WORTGAGE FINANCE PRIVATE LIMITED<br>Vs<br>CHANDAN VISHWKARMA</td><td><a onclick="viewHistory(1,'KABC0C0684222026',8)" href="#">View</a></td></tr></tbody></table></div></body></html>`,
+  ).document;
+  const result = VerityParser.extractSearch(doc, () => true);
+  assert.equal(result.entries.length, 1);
+  assert.equal(result.entries[0].cnr, "KABC0C0684222026");
+  assert.equal(result.skipped_rows, 0);
+});
+
+test("a workspace can leave disposed private complaints out of its portfolio", async () => {
+  const { visibleCases, isDisposedPcr } = await import("../src/lib/portfolio.js");
+  const cases = [
+    { cnr: "A", hasDetails: true, data: { case_type: "P.C.R. - PRIVATE COMPLAINTS", case_status: "Disposed" } },
+    { cnr: "B", hasDetails: true, data: { case_type: "P.C.R. - PRIVATE COMPLAINTS", case_status: "Pending" } },
+    { cnr: "C", hasDetails: true, data: { case_type: "C.C. - CRIMINAL CASES", case_status: "Disposed" } },
+    { cnr: "D", hasDetails: false, data: { case_reference: "P.C.R./52452/2026", case_status: "Disposed" } },
+  ];
+  assert.equal(isDisposedPcr(cases[3]), true);
+  assert.deepEqual(visibleCases(cases, { hide_disposed_pcr: true }).map((c) => c.cnr), ["B", "C"]);
+  assert.equal(visibleCases(cases, { hide_disposed_pcr: false }).length, 4);
+  assert.equal(visibleCases(cases, undefined).length, 4);
+});

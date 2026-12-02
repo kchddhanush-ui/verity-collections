@@ -298,7 +298,7 @@ async function handle(message, sender) {
         (capture.kind === "search_list" ? 1500000 : 250000) ||
       (capture.kind === "search_list"
         ? !Array.isArray(capture.entries) || capture.entries.length > 2000
-        : !/^[A-Z]{4}\d{12}$/.test(capture.cnr))
+        : !/^[A-Z]{4}[A-Z0-9]{2}\d{10}$/.test(capture.cnr))
     )
       throw new Error("Invalid case capture");
     const key = `pending:${capture.id}`;
@@ -357,6 +357,8 @@ async function claimCourtSearch(dashboardTab, connectionId, key, request, reload
     }
 
     async function claim(tabId, details) {
+      // Keep Chrome from discarding the background eCourts tab mid-search.
+      await chrome.tabs.update(tabId, { autoDiscardable: false }).catch(() => {});
       await chrome.storage.session.set({
         [key]: { tabId, connectionId },
         [`party-owner:${tabId}`]: dashboardTabId,
@@ -385,8 +387,21 @@ async function claimCourtSearch(dashboardTab, connectionId, key, request, reload
       const owner = `party-owner:${tab.id}`;
       const binding = `party-court:${tab.id}`;
       const state = await chrome.storage.session.get([owner, binding]);
-      if ((state[owner] != null && state[owner] !== dashboardTabId) ||
-          (state[binding] && state[binding] !== connectionId)) continue;
+      // Another live Lawcovery tab on this connection keeps its eCourts tab.
+      // A claim left by a closed or navigated-away Lawcovery tab, or by an
+      // older connection, is stale: take the tab over with a fresh page.
+      const ownerTab = state[owner] != null && state[owner] !== dashboardTabId
+        ? await chrome.tabs.get(state[owner]).catch(() => null) : undefined;
+      const originOf = (url) => { try { return new URL(url).origin; } catch { return ""; } };
+      const ownerGone = ownerTab === null || Boolean(ownerTab?.url && dashboardTab.url &&
+        originOf(ownerTab.url) !== originOf(dashboardTab.url));
+      const staleBinding = state[binding] && state[binding] !== connectionId;
+      if (ownerTab && !ownerGone && !staleBinding) continue;
+      if (ownerGone || staleBinding) {
+        if (state[owner] != null) await chrome.storage.session.remove(`party-search:${state[owner]}`);
+        await chrome.storage.session.remove([owner, binding]);
+        return await claim(tab.id, { reuse: true, result: { pageId: null } });
+      }
 
       if (tab.status === "loading") return await claim(tab.id, { loading: true });
       const sameSearch = previous?.tabId === tab.id && previous.connectionId === connectionId;
@@ -432,6 +447,9 @@ async function focusCourtTab(tab) {
   await chrome.windows.update(tab.windowId, options);
 }
 
+// Longest a court step may take: the court-list wait (~30 s) plus margin. A
+// CAPTCHA submit waits up to ~22 s.
+const PARTY_STEP_TIMEOUT_MS = 90000; // Longer than the 45 s result wait plus the save.
 async function partySearch(dashboardTab, connectionId, payload) {
   const key = `party-search:${dashboardTab.id}`;
   return await navigator.locks.request(key, { ifAvailable: true }, async (lock) => {
@@ -500,7 +518,23 @@ async function partySearch(dashboardTab, connectionId, payload) {
       const { batch } = await chrome.storage.local.get("batch");
       if (batch?.tabId === tab.id && ["waiting", "fetching"].includes(batch.state))
         throw new Error("Case capture is still running. Wait for it to finish or pause it before editing or repeating this search.");
-      return await chrome.tabs.sendMessage(tab.id, request);
+      // A court list can take ~30 s; keep the service worker awake meanwhile.
+      const keepAwake = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 15000);
+      let stalled;
+      try {
+        return await Promise.race([
+          chrome.tabs.sendMessage(tab.id, request),
+          new Promise(resolve => {
+            stalled = setTimeout(() => resolve({
+              error: "The eCourts tab stopped responding. Chrome may have paused it in the background: click Show eCourts tab, then Start over.",
+              canReload: true,
+            }), PARTY_STEP_TIMEOUT_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(stalled);
+        clearInterval(keepAwake);
+      }
     });
   });
 }
@@ -530,7 +564,7 @@ async function dashboard(message, sender) {
   const config = await dashboardConfig(origin);
   if (message.action === "PING")
     return {
-      version: "1.10.7", editableCourtSearch: true, autoOpenCourtTab: true, reloadCourtTab: true, partySearch: true, partyCaptcha: true, partyBackground: true, reuseCourtTab: true, autoConnect: true,
+      version: "1.11.3", editableCourtSearch: true, autoOpenCourtTab: true, reloadCourtTab: true, partySearch: true, partyCaptcha: true, partyBackground: true, reuseCourtTab: true, autoConnect: true,
       connected: Boolean(config?.enabled && Date.parse(config.expiresAt) > Date.now()),
       automaticFetchMode: "missing",
     };
@@ -544,7 +578,7 @@ async function dashboard(message, sender) {
     p.projectUrl?.replace(/\/$/, "") !== config.url ||
     typeof p.accessToken !== "string" ||
     p.accessToken.length > 12000 ||
-    (!["BATCH_STATUS", "BATCH_PAUSE", "BATCH_RESUME", "BATCH_START", "PARTY_SEARCH"].includes(message.action) && !/^[A-Z]{4}\d{12}$/.test(p.cnr)) ||
+    (!["BATCH_STATUS", "BATCH_PAUSE", "BATCH_RESUME", "BATCH_START", "PARTY_SEARCH"].includes(message.action) && !/^[A-Z]{4}[A-Z0-9]{2}\d{10}$/.test(p.cnr)) ||
     !/^[a-f0-9-]{36}$/i.test(p.workspace)
   )
     throw new Error("Invalid dashboard case request");
@@ -731,7 +765,11 @@ chrome.runtime.onInstalled.addListener(() => {
 // The worker paces the queue itself. Content-script timers are throttled to about
 // once a minute in hidden tabs, which left background fetches crawling; the
 // 30-second alarm stays as a fallback if Chrome stops this worker.
-const CASE_GAP_MS = 2500;
+// Short pause between cases (about 2.7 s per case in all). eCourts ends search
+// sessions after anywhere from 4 to 24 minutes at both this pace and a 2.5 s
+// gap, so a longer pause only slows fetching. After a failed case wait longer.
+const CASE_GAP_MS = 1000;
+const CASE_BACKOFF_MS = 5000;
 let kickTimer;
 function kickBatch(delay = CASE_GAP_MS) {
   clearTimeout(kickTimer);
@@ -803,7 +841,7 @@ async function prepareBatch(previous, config, mode) {
 }
 async function enqueueBatch(capture, tabId, config, searchSession) {
   const sourceCnrs = [...new Set(capture.entries.map(e => e.cnr))]
-    .filter(cnr => /^[A-Z]{4}\d{12}$/.test(cnr));
+    .filter(cnr => /^[A-Z]{4}[A-Z0-9]{2}\d{10}$/.test(cnr));
   if (!sourceCnrs.length || typeof searchSession !== "string" || searchSession.length > 100) return;
   const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest(
     "SHA-256", new TextEncoder().encode(JSON.stringify([searchSession, capture.entries, capture.search_context])),
@@ -935,12 +973,12 @@ async function runBatch(tabId) {
       const index = batch.index + 1;
       if (!e.stop && !/repeat the search|captcha|session|background|disconnected|connection|Receiving end/i.test(e.message) && streak < 3) {
         const done = index === batch.cnrs.length;
-        const next = await update({ index, failed, streak, nextAt: Date.now() + CASE_GAP_MS,
+        const next = await update({ index, failed, streak, nextAt: Date.now() + CASE_BACKOFF_MS,
           state: done ? "complete" : "waiting",
           message: done
             ? `Selected cases processed. ${failed.length} could not be loaded; fetch again to retry them.`
             : `${cnr} could not be loaded (${e.message.replace(/\.$/, "")}). Continuing with the next case.` });
-        if (next?.state === "waiting") kickBatch();
+        if (next?.state === "waiting") kickBatch(CASE_BACKOFF_MS);
         return { batch: next ? batchSummary(next) : null };
       }
       const next = await update({ state: "attention", failed, streak: 0,

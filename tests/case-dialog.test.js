@@ -75,6 +75,7 @@ test("clicking a listed case opens a dialog with fetching errors next to its det
         eq: () => x,
         order: () => x,
         limit: () => x,
+        range: () => x,
         then: (yes, no) =>
           Promise.resolve({ data: tables[table] || [], error: null }).then(
             yes,

@@ -21,16 +21,49 @@
       rerun = true;
       return;
     }
-    const capture =
+    let capture =
       VerityParser.extract(document) || VerityParser.extractSearch(document);
     if (!capture) {
       previous = "";
       return;
     }
+    // A disposed private complaint opened by hand: read its final order once.
+    if (capture.cnr && !orderTried.has(capture.cnr) && globalThis.VerityOrderText?.needsOrder(capture.data)) {
+      orderTried.add(capture.cnr);
+      running = true;
+      try {
+        capture = await withOrder(capture);
+      } finally {
+        running = false;
+      }
+    }
     try {
       await save(capture);
     } catch {
       // The save helper has already shown the connection error.
+    }
+  }
+  const orderTried = new Set();
+  let orderNote = "";
+  // Adds how a disposed P.C.R. ended, from its final order. Never throws: a case
+  // whose order could not be fetched is saved without it and retried later.
+  async function withOrder(capture) {
+    try {
+      const order = await VerityOrderText.readFinalOrder(document, capture.data);
+      return {
+        ...capture,
+        data: {
+          ...capture.data,
+          disposal_outcome: order.outcome,
+          disposal_reason: order.reason,
+          ...(order.order_date ? { disposal_order_date: order.order_date } : {}),
+          ...(order.phrase ? { disposal_order_phrase: order.phrase } : {}),
+        },
+      };
+    } catch (error) {
+      orderNote = `final order not read: ${error.message}`;
+      console.warn("Lawcovery: final order not read", capture.cnr, error);
+      return capture;
     }
   }
   async function save(capture, force = false, captureSession = searchSession) {
@@ -48,7 +81,8 @@
         },
       });
       if (result?.accepted) previous = signature;
-      if (result?.message) notify(result.message);
+      if (result?.message) notify(orderNote ? `${result.message} · ${orderNote}` : result.message);
+      orderNote = "";
       return result;
     } catch (error) {
       notify("Extension reloaded — refresh this tab to reconnect.");
@@ -96,9 +130,15 @@
       targeted = true;
       (async () => {
         try {
-          const capture = await VerityNavigation.load(document, message.cnr, {
+          let capture = await VerityNavigation.load(document, message.cnr, {
             force: Boolean(message.force),
           });
+          // A disposed private complaint: read its final order to learn whether it was
+          // converted to a C.C. or actually closed.
+          if (globalThis.VerityOrderText?.needsOrder(capture.data)) {
+            orderTried.add(capture.cnr);
+            capture = await withOrder(capture);
+          }
           previous = JSON.stringify(capture);
           respond({
             capture: {

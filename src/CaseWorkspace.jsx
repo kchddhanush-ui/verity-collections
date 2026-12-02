@@ -2,7 +2,7 @@ import { CourtPartySearch } from "./components/CourtPartySearch";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "./lib/supabase";
 import "./workspace-theme.css";
-import { mergePortfolio } from "./lib/portfolio";
+import { mergePortfolio, visibleCases } from "./lib/portfolio";
 import { WorkspaceIcon } from "./components/WorkspaceIcon";
 import { HearingCalendar } from "./components/HearingCalendar";
 import { parseCourtDate } from "./lib/hearings";
@@ -53,6 +53,10 @@ const labels = {
   decision_date: "Decision Date",
   disposal_date: "Disposal date",
   nature_of_disposal: "Nature of disposal",
+  disposal_outcome: "Outcome (from final order)",
+  disposal_reason: "Outcome detail",
+  disposal_order_date: "Final order date",
+  disposal_order_phrase: "Final order says",
   court: "Court",
   court_number_judge: "Court number / judge",
   parties_text: "Parties",
@@ -166,6 +170,9 @@ export function CaseWorkspace({ session, onSignOut, pending }) {
     [query, setQuery] = useState(""),
     [tab, setTab] = useState("details");
   const requestedConnection = useRef("");
+  // loadPortfolio needs the selected workspace's settings without re-running effects.
+  const workspacesRef = useRef([]);
+  workspacesRef.current = workspaces;
   const [connectionStatus, setConnectionStatus] = useState(null);
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [error, setError] = useState(""),
@@ -177,7 +184,7 @@ export function CaseWorkspace({ session, onSignOut, pending }) {
       try {
         const { data, error: e } = await supabase
           .from("workspaces")
-          .select("id,name")
+          .select("id,name,hide_disposed_pcr")
           .order("created_at");
         if (e) throw e;
         if (active) {
@@ -197,20 +204,34 @@ export function CaseWorkspace({ session, onSignOut, pending }) {
       active = false;
     };
   }, []);
+  // Every row, a page at a time (Supabase returns at most 1,000 per request).
+  async function allRows(query) {
+    const rows = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error: e } = await query().range(from, from + 999);
+      if (e) return { data: null, error: e };
+      rows.push(...data);
+      if (data.length < 1000) return { data: rows, error: null };
+    }
+  }
   async function loadPortfolio(target) {
     const [details, listings, searches, connections] = await Promise.all([
-      supabase
-        .from("court_cases")
-        .select("*")
-        .eq("workspace_id", target)
-        .order("last_checked_at", { ascending: false })
-        .limit(1000),
-      supabase
-        .from("case_listings")
-        .select("*")
-        .eq("workspace_id", target)
-        .order("last_seen_at", { ascending: false })
-        .limit(1000),
+      allRows(() =>
+        supabase
+          .from("court_cases")
+          .select("*")
+          .eq("workspace_id", target)
+          .order("last_checked_at", { ascending: false })
+          .order("id"),
+      ),
+      allRows(() =>
+        supabase
+          .from("case_listings")
+          .select("*")
+          .eq("workspace_id", target)
+          .order("last_seen_at", { ascending: false })
+          .order("id"),
+      ),
       supabase
         .from("court_search_captures")
         .select(
@@ -227,7 +248,10 @@ export function CaseWorkspace({ session, onSignOut, pending }) {
           ". If the search tables are missing, run migration 202610290002_search_result_capture.sql once.",
       );
     return {
-      cases: mergePortfolio(details.data, listings.data),
+      cases: visibleCases(
+        mergePortfolio(details.data, listings.data),
+        workspacesRef.current.find((w) => w.id === target),
+      ),
       searches: searches.data,
       connections,
     };
