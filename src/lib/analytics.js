@@ -676,16 +676,32 @@ export function filingYears(cases) {
   return [...new Set(cases.map(filingYear).filter(Boolean))].sort((a, b) => b.localeCompare(a));
 }
 
-// Court is a "contains" search so typing part of a court name works; year is exact.
-export function scopeCases(cases, { court = "", year = "", businessType: selectedBusinessType = "", loanType: selectedLoanType = "", lender = "" } = {}) {
-  const needle = tidy(court).toUpperCase();
+// Loan product imported from the lender's sheet (e.g. PL, SME, LAP).
+export const PRODUCT_MISSING = "Not in sheet";
+export const productOf = (item) => tidy(item.product ?? item.data?.product ?? "").toUpperCase();
+// Products present in the portfolio, for the analytics "Product" filter.
+export function caseProducts(cases) {
+  const found = [...new Set(cases.map(productOf).filter(Boolean))].sort();
+  return found.length && cases.some((item) => !productOf(item)) ? [...found, PRODUCT_MISSING] : found;
+}
+
+// Each filter takes one value or a list (any of them matches); empty means all.
+// A court given as text is a "contains" search, a list picks exact courts.
+const list = (value) => (Array.isArray(value) ? value : value ? [value] : []).filter(Boolean);
+export function scopeCases(cases, { court = "", year = "", businessType: selectedBusinessType = "", loanType: selectedLoanType = "", lender = "", product = "" } = {}) {
+  const courts = Array.isArray(court) ? list(court) : [];
+  const needle = Array.isArray(court) ? "" : tidy(court).toUpperCase();
+  const years = list(year), businessTypes = list(selectedBusinessType), loanTypes = list(selectedLoanType);
+  const lenders = list(lender), products = list(product);
   return cases.filter(
     (item) =>
-      (!year || filingYear(item) === year) &&
+      (!years.length || years.includes(filingYear(item))) &&
       (!needle || courtName(item).includes(needle)) &&
-      (!selectedBusinessType || businessType(item) === selectedBusinessType) &&
-      (!selectedLoanType || loanType(item) === selectedLoanType) &&
-      matchesLender(item, lender),
+      (!courts.length || courts.includes(courtName(item))) &&
+      (!businessTypes.length || businessTypes.includes(businessType(item))) &&
+      (!loanTypes.length || loanTypes.includes(loanType(item))) &&
+      (!lenders.length || lenders.some((name) => matchesLender(item, name))) &&
+      (!products.length || products.includes(productOf(item) || PRODUCT_MISSING)),
   );
 }
 

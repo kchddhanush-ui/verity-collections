@@ -182,10 +182,11 @@ export function CaseWorkspace({ session, onSignOut, pending }) {
     let active = true;
     (async () => {
       try {
-        const { data, error: e } = await supabase
-          .from("workspaces")
-          .select("id,name,hide_disposed_pcr")
-          .order("created_at");
+        const load = (columns) => supabase.from("workspaces").select(columns).order("created_at");
+        let { data, error: e } = await load("id,name,hide_disposed_pcr,tracker_by_state");
+        // A workspace setting the database does not know yet (migration not
+        // applied or schema cache stale) must not hide every workspace.
+        if (e) ({ data, error: e } = await load("id,name"));
         if (e) throw e;
         if (active) {
           setWorkspaces(data);
@@ -997,7 +998,7 @@ export function CaseWorkspace({ session, onSignOut, pending }) {
                 ) : portfolioView === "flow" ? (
                   <RecoveryFlow />
                 ) : portfolioView === "zonal" ? (
-                  <ZonalActions cases={cases} />
+                  <ZonalActions cases={cases} byState={Boolean(workspaces.find((w) => w.id === workspace)?.tracker_by_state)} />
                 ) : portfolioView === "calendar" ? (
                   <HearingCalendar
                     key={workspace}

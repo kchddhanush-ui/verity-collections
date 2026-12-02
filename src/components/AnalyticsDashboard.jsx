@@ -12,6 +12,7 @@ import {
   pendingStageCards,
   recoveryAnalytics,
   LENDERS,
+  caseProducts,
   scopeCases,
 } from "../lib/analytics";
 import "../analytics-dashboard.css";
@@ -102,19 +103,16 @@ export function Metric({ label, value, format = n, note, tone = "", kind = "", i
   );
 }
 
+// Pick one or more courts. Typing only narrows the list; ticking a court adds
+// it to the selection and keeps the menu open for more.
 function CourtPicker({ courts, value, onChange }) {
   const [open, setOpen] = useState(false);
-  // The menu query intentionally lives apart from the selected filter. A
-  // selection is not a search term, so browsing always retains every court.
   const [optionQuery, setOptionQuery] = useState("");
   const picker = useRef(null);
   const query = optionQuery.trim().toLocaleLowerCase();
   const options = courts.filter((court) => court.toLocaleLowerCase().includes(query));
-
-  const clearSelection = () => {
-    onChange("");
-    setOptionQuery("");
-  };
+  const summary = !value.length ? "All courts" : value.length === 1 ? value[0] : `${value[0]} +${value.length - 1}`;
+  const toggle = (court) => onChange(value.includes(court) ? value.filter((c) => c !== court) : [...value, court]);
 
   const showOptions = () => {
     setOptionQuery("");
@@ -139,32 +137,31 @@ function CourtPicker({ courts, value, onChange }) {
         aria-autocomplete="list"
         aria-controls="analytics-court-options"
         aria-expanded={open}
+        aria-label="Court"
         autoComplete="off"
-        placeholder="Search or pick a court…"
-        value={value}
+        title={value.join(", ") || undefined}
+        placeholder={open ? "Search courts…" : summary}
+        className={value.length ? "has-selection" : ""}
+        value={optionQuery}
         onKeyDown={(event) => {
           if (event.key === "Escape") setOpen(false);
           if (event.key === "ArrowDown") {
             event.preventDefault();
-            showOptions();
+            setOpen(true);
           }
         }}
         onFocus={showOptions}
         onChange={(event) => {
-          onChange(event.target.value);
           setOptionQuery(event.target.value);
           setOpen(true);
         }}
       />
-      {value && (
+      {value.length > 0 && (
         <button
           type="button"
           className="court-picker-clear"
-          aria-label="Clear selected court"
-          onClick={() => {
-            clearSelection();
-            showOptions();
-          }}
+          aria-label="Clear selected courts"
+          onClick={() => onChange([])}
         >
           <span aria-hidden="true">×</span>
         </button>
@@ -182,13 +179,13 @@ function CourtPicker({ courts, value, onChange }) {
         <span aria-hidden="true">⌄</span>
       </button>
       {open && (
-        <div className="court-options" id="analytics-court-options" role="listbox" aria-label="Court options">
+        <div className="court-options" id="analytics-court-options" role="listbox" aria-label="Court options" aria-multiselectable="true">
           <button
             type="button"
             role="option"
-            aria-selected={!value}
-            className={!value ? "is-selected" : ""}
-            onClick={() => { clearSelection(); setOpen(false); }}
+            aria-selected={!value.length}
+            className={!value.length ? "is-selected" : ""}
+            onClick={() => { onChange([]); setOpen(false); }}
           >
             All courts
           </button>
@@ -196,10 +193,10 @@ function CourtPicker({ courts, value, onChange }) {
             <button
               type="button"
               role="option"
-              aria-selected={value === court}
-              className={value === court ? "is-selected" : ""}
+              aria-selected={value.includes(court)}
+              className={`is-check ${value.includes(court) ? "is-selected" : ""}`}
               key={court}
-              onClick={() => { onChange(court); setOptionQuery(""); setOpen(false); }}
+              onClick={() => toggle(court)}
             >
               {court}
             </button>
@@ -449,19 +446,24 @@ function AdvocateTable({ rows, onOpen }) {
 }
 
 export function AnalyticsDashboard({ cases, onDrillDown }) {
-  const [courtQuery, setCourtQuery] = useState("");
-  const [year, setYear] = useState("");
-  const [selectedLoanType, setSelectedLoanType] = useState("");
-  const [lender, setLender] = useState("");
+  // Every filter accepts several choices; an empty list means "all".
+  const [selectedCourts, setSelectedCourts] = useState([]);
+  const [years, setYears] = useState([]);
+  const [selectedLoanTypes, setSelectedLoanTypes] = useState([]);
+  const [lenders, setLenders] = useState([]);
+  const [products, setProducts] = useState([]);
   const [granularity, setGranularity] = useState("year");
 
   const courts = useMemo(() => [...new Set(cases.map(courtName))].sort(), [cases]);
-  const years = useMemo(() => filingYears(cases), [cases]);
-  const lenders = LENDERS;
+  const yearOptions = useMemo(() => filingYears(cases), [cases]);
+  // Workspaces whose cases carry a loan product (from the lender's sheet)
+  // filter by product; the others keep the lender label.
+  const productOptions = useMemo(() => caseProducts(cases), [cases]);
+  const byProduct = productOptions.length > 0;
   const inScope = useMemo(
     // Loan type and lender are selectable labels only; they do not filter.
-    () => scopeCases(cases, { court: courtQuery, year }),
-    [cases, courtQuery, year],
+    () => scopeCases(cases, { court: selectedCourts, year: years, product: byProduct ? products : [] }),
+    [cases, selectedCourts, years, products, byProduct],
   );
   // Every figure on this page is based on cases whose eCourts details are
   // saved. Listed-only cases have no status, stage or dates to measure.
@@ -469,6 +471,8 @@ export function AnalyticsDashboard({ cases, onDrillDown }) {
   const model = useMemo(() => buildAnalytics(scoped), [scoped]);
   const stages = useMemo(() => pendingStageCards(scoped), [scoped]);
   const nbw = useMemo(() => nbwInsight(scoped), [scoped]);
+  // The monthly view follows one filing year; with several picked it shows the last 12 months.
+  const year = years.length === 1 ? years[0] : "";
   const series = useMemo(() => activitySeries(scoped, { granularity, year }), [scoped, granularity, year]);
   const advocates = useMemo(() => advocatePerformance(scoped), [scoped]);
   const recovery = useMemo(() => recoveryAnalytics(scoped), [scoped]);
@@ -499,7 +503,7 @@ export function AnalyticsDashboard({ cases, onDrillDown }) {
     io.observe(el);
     return () => io.disconnect();
   }, [cases.length]);
-  const filtered = Boolean(courtQuery.trim() || year);
+  const filtered = Boolean(selectedCourts.length || years.length || (byProduct && products.length));
 
   if (!cases.length)
     return (
@@ -516,7 +520,8 @@ export function AnalyticsDashboard({ cases, onDrillDown }) {
   const total = Math.max(model.total, 1);
   const outcomePct = (count) => (outcomeTotal ? (count / outcomeTotal) * 100 : null);
   const pctFormat = (v) => `${n(Math.round(v * 10) / 10)}%`;
-  const activeFilters = [courtQuery.trim(), year].filter(Boolean).length;
+  const activeFilters = [selectedCourts, years, byProduct ? products : []].filter((list) => list.length).length;
+  const anySelected = [selectedCourts, years, selectedLoanTypes, lenders, products].some((list) => list.length);
 
   return (
     <section ref={dashboardRef} className={`analytics-dashboard ${presenting ? "is-presenting" : ""}`} aria-label="Portfolio analytics">
@@ -534,27 +539,34 @@ export function AnalyticsDashboard({ cases, onDrillDown }) {
       <div className={`analytics-filters ${filtersStuck ? "is-stuck" : ""}`} role="search" aria-label="Analytics filters">
         <label>
           <span>Court</span>
-          <CourtPicker courts={courts} value={courtQuery} onChange={setCourtQuery} />
+          <CourtPicker courts={courts} value={selectedCourts} onChange={setSelectedCourts} />
         </label>
         <label>
           <span>Filing year</span>
-          <Dropdown ariaLabel="Filing year" value={year} onChange={setYear} options={[{ value: "", label: "All years" }, ...years]} />
+          <Dropdown multiple ariaLabel="Filing year" value={years} onChange={setYears} options={[{ value: "", label: "All years" }, ...yearOptions]} />
         </label>
         <label>
           <span>Loan type</span>
-          <Dropdown ariaLabel="Loan type" value={selectedLoanType} onChange={setSelectedLoanType} options={[{ value: "", label: "All loan types" }, ...LOAN_TYPES]} />
+          <Dropdown multiple ariaLabel="Loan type" value={selectedLoanTypes} onChange={setSelectedLoanTypes} options={[{ value: "", label: "All loan types" }, ...LOAN_TYPES]} />
         </label>
-        <label>
-          <span>Lender</span>
-          <Dropdown ariaLabel="Lender" value={lender} onChange={setLender} options={[{ value: "", label: "All lenders" }, ...lenders]} />
-        </label>
+        {byProduct ? (
+          <label>
+            <span>Product</span>
+            <Dropdown multiple ariaLabel="Product" value={products} onChange={setProducts} options={[{ value: "", label: "All products" }, ...productOptions]} />
+          </label>
+        ) : (
+          <label>
+            <span>Lender</span>
+            <Dropdown multiple ariaLabel="Lender" value={lenders} onChange={setLenders} options={[{ value: "", label: "All lenders" }, ...LENDERS]} />
+          </label>
+        )}
         <span className={`analytics-filter-count ${activeFilters ? "is-active" : ""}`} aria-live="polite">
           {activeFilters ? `${activeFilters} filter${activeFilters === 1 ? "" : "s"} on` : "No filters"}
         </span>
         <button
           className="analytics-clear"
-          disabled={!filtered && !selectedLoanType && !lender}
-          onClick={() => { setCourtQuery(""); setYear(""); setSelectedLoanType(""); setLender(""); }}
+          disabled={!anySelected}
+          onClick={() => { setSelectedCourts([]); setYears([]); setSelectedLoanTypes([]); setLenders([]); setProducts([]); }}
         >
           Clear filters
         </button>

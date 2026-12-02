@@ -6,6 +6,8 @@ import React, { useEffect, useId, useRef, useState } from "react";
 //
 // options: [{ value, label, disabled? }] or plain strings.
 // onChange receives the chosen value (not an event).
+// multiple: value is an array and onChange receives the new array. Options are
+// toggled and the menu stays open; an option with value "" clears the choice.
 export function Dropdown({
   value,
   onChange,
@@ -15,12 +17,20 @@ export function Dropdown({
   ariaLabel,
   className = "",
   name,
+  multiple = false,
 }) {
   const items = options.map((option) =>
     typeof option === "object" ? { ...option, value: String(option.value) } : { value: String(option), label: String(option) },
   );
-  const current = String(value ?? "");
-  const selected = items.find((item) => item.value === current);
+  const current = multiple ? "" : String(value ?? "");
+  const chosen = multiple ? (Array.isArray(value) ? value : []).map(String) : [current];
+  const isSelected = (item) => (multiple && item.value === "" ? !chosen.length : chosen.includes(item.value));
+  const picked = items.filter((item) => item.value !== "" && chosen.includes(item.value));
+  const selected = multiple
+    ? picked.length
+      ? { label: picked.length === 1 ? picked[0].label : `${picked[0].label} +${picked.length - 1}` }
+      : items.find((item) => item.value === "")
+    : items.find((item) => item.value === current);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const root = useRef(null);
@@ -40,7 +50,7 @@ export function Dropdown({
 
   const show = () => {
     if (disabled) return;
-    const index = items.findIndex((item) => item.value === current);
+    const index = items.findIndex(isSelected);
     setActive(index >= 0 && !items[index].disabled ? index : enabledIndex(0, 1));
     setOpen(true);
   };
@@ -48,6 +58,11 @@ export function Dropdown({
   const choose = (index) => {
     const item = items[index];
     if (!item || item.disabled) return;
+    if (multiple) {
+      if (item.value === "") onChange([]);
+      else onChange(chosen.includes(item.value) ? chosen.filter((v) => v !== item.value) : [...chosen, item.value]);
+      return;
+    }
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
     if (item.value !== current) onChange(item.value);
@@ -114,7 +129,7 @@ export function Dropdown({
         aria-label={ariaLabel}
         aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined}
         name={name}
-        value={current}
+        value={multiple ? chosen.join(",") : current}
         disabled={disabled}
         onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={onKeyDown}
@@ -125,17 +140,18 @@ export function Dropdown({
         <span className="lc-dropdown-chevron" aria-hidden="true">⌄</span>
       </button>
       {open && (
-        <div ref={list} className="lc-dropdown-menu" id={listId} role="listbox" aria-label={ariaLabel}>
+        <div ref={list} className="lc-dropdown-menu" id={listId} role="listbox" aria-label={ariaLabel} aria-multiselectable={multiple || undefined}>
           {items.map((item, index) => (
             <div
               key={`${item.value}-${index}`}
               id={`${id}-${index}`}
               role="option"
-              aria-selected={item.value === current}
+              aria-selected={isSelected(item)}
               aria-disabled={item.disabled || undefined}
               className={[
                 "lc-dropdown-option",
-                item.value === current ? "is-selected" : "",
+                isSelected(item) ? "is-selected" : "",
+                multiple && item.value !== "" ? "is-check" : "",
                 index === active ? "is-active" : "",
                 item.disabled ? "is-disabled" : "",
               ].join(" ").trim()}

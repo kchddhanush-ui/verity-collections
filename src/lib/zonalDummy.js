@@ -8,6 +8,8 @@
 // import in components/ZonalActions.jsx.
 export const SHOW_DUMMY_ZONAL_DATA = true;
 
+import { stateOf } from "./zonalActions.js";
+
 const ZONE_NAMES = ["North", "South", "East", "West"];
 // Postal mix per zone, so the zones rate differently:
 // [Delivered, In Transit, Returned, Article not booked]
@@ -17,6 +19,7 @@ const POSTAL_MIX = {
   East: [0.4, 0.25, 0.2, 0.15],
   West: [0.15, 0.1, 0.45, 0.3],
 };
+const DEFAULT_MIX = [0.5, 0.2, 0.18, 0.12];
 const POSTAL = ["Delivered", "In Transit", "Returned", "Article not booked"];
 const PER_ZONE = { pending: 18, disposed: 6 };
 
@@ -62,22 +65,25 @@ function trackingNumber(seed) {
   return `${(h >>> 0) % 2 ? "EK" : "JK"}${digits}IN`;
 }
 
-export function dummyZonalRows(cases = []) {
+// byState: group by the case's state (from its CNR) instead of a made-up zone.
+export function dummyZonalRows(cases = [], { byState = false } = {}) {
   if (!SHOW_DUMMY_ZONAL_DATA) return [];
   const usable = cases
     .filter((item) => item.hasDetails && (item.data?.filing_number || item.data?.registration_number) && entityName(item))
     .map((item) => ({ item, r: rand(item.cnr || item.id || "") }))
     .sort((a, b) => a.r - b.r);
-  const taken = Object.fromEntries(ZONE_NAMES.map((zone) => [zone, { pending: 0, disposed: 0 }]));
+  const taken = {};
   const rows = [];
   for (const { item, r } of usable) {
-    const zone = ZONE_NAMES[Math.floor(rand(`${item.cnr}:zone`) * ZONE_NAMES.length)];
+    const zone = byState ? stateOf(item.cnr) : ZONE_NAMES[Math.floor(rand(`${item.cnr}:zone`) * ZONE_NAMES.length)];
+    if (!zone) continue;
+    taken[zone] ||= { pending: 0, disposed: 0 };
     const disposed = item.data?.case_status === "Disposed";
     const bucket = disposed ? "disposed" : "pending";
     if (taken[zone][bucket] >= PER_ZONE[bucket]) continue;
     taken[zone][bucket]++;
     const legal = disposed ? "Disposed" : legalStatus(item.data?.case_stage);
-    const postal = disposed ? "Delivered" : POSTAL[pick(POSTAL_MIX[zone], rand(`${item.cnr}:post`))];
+    const postal = disposed ? "Delivered" : POSTAL[pick(POSTAL_MIX[zone] || DEFAULT_MIX, rand(`${item.cnr}:post`))];
     const [act, next] = action(legal, postal, disposed);
     rows.push({
       dummy: true,

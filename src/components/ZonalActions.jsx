@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Dropdown } from "./Dropdown";
 import { Metric } from "./AnalyticsDashboard";
 import "../analytics-dashboard.css";
@@ -17,14 +17,25 @@ const pctFormat = (v) => `${Math.round(v * 10) / 10}%`;
 const caseCount = (k) => `${k} ${k === 1 ? "case" : "cases"}`;
 
 // Zone-wise action board: what each zonal officer needs to do on each case.
-export function ZonalActions({ cases = [], rows: givenRows }) {
-  const rows = useMemo(() => givenRows || [...ZONAL_ACTIONS, ...dummyZonalRows(cases)], [givenRows, cases]);
-  const zones = useMemo(() => zonesOf(rows), [rows]);
+// byState: the workspace groups its cases by state (from the CNR) instead of zone.
+export function ZonalActions({ cases = [], rows: givenRows, byState = false }) {
+  const rows = useMemo(
+    () => givenRows || (byState ? dummyZonalRows(cases, { byState: true }) : [...ZONAL_ACTIONS, ...dummyZonalRows(cases)]),
+    [givenRows, cases, byState],
+  );
+  const zones = useMemo(() => zonesOf(rows, byState ? [] : undefined), [rows, byState]);
+  const unit = byState ? "state" : "zone";
+  const Unit = byState ? "State" : "Zone";
+  const place = (name) => (byState ? name : `${name} zone`);
   const performance = useMemo(() => zonePerformance(rows, zones), [rows, zones]);
   // Comparison table: zones needing the most action first, zones without data last.
   const ranked = useMemo(() => [...performance].sort((a, b) =>
     (b.cases ? 1 : 0) - (a.cases ? 1 : 0) || (b.share ?? -1) - (a.share ?? -1) || b.nbw - a.nbw || a.zone.localeCompare(b.zone)), [performance]);
   const [zone, setZone] = useState(() => ranked[0]?.zone || zones[0]);
+  // After switching workspace, fall back to the first zone/state that exists there.
+  useEffect(() => {
+    if (!zones.includes(zone)) setZone(ranked[0]?.zone || zones[0]);
+  }, [zones, ranked, zone]);
   const [status, setStatus] = useState("");
   const [legal, setLegal] = useState("");
   const [postal, setPostal] = useState("");
@@ -115,11 +126,11 @@ export function ZonalActions({ cases = [], rows: givenRows }) {
     <section className="za" aria-labelledby="za-title">
       <header className="za-head">
         <div>
-          <p className="za-kicker">ZONE TRACKER</p>
-          <h1 id="za-title">What each zone needs to do next</h1>
-          <p>Every case with its legal status, postal status and the action expected from the zonal officer.</p>
+          <p className="za-kicker">{Unit.toUpperCase()} TRACKER</p>
+          <h1 id="za-title">What each {unit} needs to do next</h1>
+          <p>Every case with its legal status, postal status and the action expected from the {byState ? "state" : "zonal"} officer.</p>
         </div>
-        <div className="za-zones" role="tablist" aria-label="Zone">
+        <div className="za-zones" role="tablist" aria-label={Unit}>
           {performance.map((row) => (
             <button type="button" role="tab" key={row.zone} aria-selected={zone === row.zone}
               className={zone === row.zone ? "is-on" : ""} onClick={() => chooseZone(row.zone)}>
@@ -151,13 +162,13 @@ export function ZonalActions({ cases = [], rows: givenRows }) {
 
       {inZone.length === 0 ? (
         <div className="za-empty za-empty-zone">
-          <strong>No cases for the {zone} zone yet</strong>
-          <span>They will appear here once the {zone} zone's data is added.</span>
+          <strong>{zone ? `No cases for ${place(zone)} yet` : `No cases with a ${unit} yet`}</strong>
+          <span>{zone ? `They will appear here once ${place(zone)}'s data is added.` : "They will appear here once cases are captured."}</span>
         </div>
       ) : (
         <>
           <div className="analytics-metrics za-metrics">
-            <Metric label="Cases in zone" icon="cases" value={scoped.length} format={(v) => String(Math.round(v))}
+            <Metric label={`Cases in ${unit}`} icon="cases" value={scoped.length} format={(v) => String(Math.round(v))}
               note={filtersOn ? `of ${inZone.length} · filters on` : `${tracked.length} with postal tracking`} />
             <Metric label="Pending cases" icon="clock" value={pct(pending.length, scoped.length)} format={pctFormat}
               note={caseCount(pending.length)} tone="attention" kind="metric-percentage" share={pct(pending.length, scoped.length)} />
@@ -173,7 +184,7 @@ export function ZonalActions({ cases = [], rows: givenRows }) {
                 <p className="panel-kicker">PENDING</p>
                 <h2>Pending cases by stage</h2>
               </div>
-              <span>{zone} zone · click a card to filter</span>
+              <span>{place(zone)} · click a card to filter</span>
             </header>
             {pending.length === 0 ? (
               <p className="analytics-empty">No pending cases for this selection.</p>

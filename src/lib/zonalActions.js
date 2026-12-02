@@ -72,10 +72,23 @@ export function actionPriority(row) {
 // Zones always offered, even before their cases are added. Any other zone
 // found in the rows is added after these.
 export const ZONES = ["North", "South", "East", "West"];
-export const zonesOf = (rows) => [
-  ...ZONES,
-  ...[...new Set(rows.map((row) => clean(row.zone)).filter(Boolean))].filter((zone) => !ZONES.includes(zone)).sort(),
+export const zonesOf = (rows, fixed = ZONES) => [
+  ...fixed,
+  ...[...new Set(rows.map((row) => clean(row.zone)).filter(Boolean))].filter((zone) => !fixed.includes(zone)).sort(),
 ];
+
+// State of a case, from the first two letters of its CNR (eCourts state code).
+const STATES = {
+  AP: "Andhra Pradesh", AS: "Assam", BR: "Bihar", CG: "Chhattisgarh", DL: "Delhi", GA: "Goa",
+  GJ: "Gujarat", HP: "Himachal Pradesh", HR: "Haryana", JH: "Jharkhand", JK: "Jammu and Kashmir",
+  KA: "Karnataka", KL: "Kerala", MH: "Maharashtra", MP: "Madhya Pradesh", OD: "Odisha", OR: "Odisha",
+  PB: "Punjab", RJ: "Rajasthan", TN: "Tamil Nadu", TS: "Telangana", TG: "Telangana", UK: "Uttarakhand",
+  UP: "Uttar Pradesh", WB: "West Bengal", CH: "Chandigarh", PY: "Puducherry",
+};
+export const stateOf = (cnr) => {
+  const code = String(cnr || "").slice(0, 2).toUpperCase();
+  return STATES[code] || (code ? `State ${code}` : "");
+};
 
 const needsFollowUp = (row) => ["bad", "warn"].includes(postalTone(row.postalStatus));
 

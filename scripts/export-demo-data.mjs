@@ -49,7 +49,7 @@ const password = await ask("Password: ", { hidden: true });
 const { data: auth, error: authError } = await supabase.auth.signInWithPassword({ email, password });
 if (authError) { console.error(`Sign-in failed: ${authError.message}`); process.exit(1); }
 
-const { data: allWorkspaces, error: wsError } = await supabase.from("workspaces").select("id,name,created_at,hide_disposed_pcr").order("created_at");
+const { data: allWorkspaces, error: wsError } = await supabase.from("workspaces").select("id,name,created_at,hide_disposed_pcr,tracker_by_state").order("created_at");
 if (wsError) throw wsError;
 const only = process.argv[2]?.trim().toLowerCase();
 const workspaces = only ? allWorkspaces.filter((w) => w.name.trim().toLowerCase() === only) : allWorkspaces;

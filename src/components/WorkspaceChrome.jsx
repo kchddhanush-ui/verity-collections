@@ -63,7 +63,12 @@ export function WorkspaceChrome({
   const [toast, setToast] = useState(false);
   const [pageTransition, setPageTransition] = useState(0);
   const [hiddenTabs, setHiddenTabs] = useState(() => readHiddenTabs(session.user?.id));
-  const visibleNav = nav.filter(([id]) => !hiddenTabs.includes(id));
+  // Workspaces that track by state show "State tracker" instead of "Zone tracker".
+  const byState = Boolean(workspaces?.find((w) => w.id === workspace)?.tracker_by_state);
+  const navItems = byState
+    ? nav.map((item) => (item[0] === "zonal" ? ["zonal", "State tracker", item[2], "State performance and case actions"] : item))
+    : nav;
+  const visibleNav = navItems.filter(([id]) => !hiddenTabs.includes(id));
   const profile = useRef(null),
     profileButton = useRef(null),
     menuButton = useRef(null),
@@ -83,7 +88,7 @@ export function WorkspaceChrome({
   const company =
     workspaces.find((item) => item.id === workspace)?.name ||
     "Select a workspace";
-  const currentPage = nav.find(([id]) => id === page) || nav[0];
+  const currentPage = navItems.find(([id]) => id === page) || navItems[0];
   // Start on a visible tab if the default page has been hidden.
   useEffect(() => {
     if (hiddenTabs.includes(page) && visibleNav[0]) onNavigate(visibleNav[0][0]);
@@ -425,7 +430,7 @@ export function WorkspaceChrome({
               <h3 id="tab-settings-title">Sidebar tabs</h3>
               <p className="muted">Choose which tabs appear in your sidebar. Hidden tabs keep all their data and can be shown again at any time.</p>
               <ul className="tab-toggles">
-                {nav.map(([id, label, icon, description]) => {
+                {navItems.map(([id, label, icon, description]) => {
                   const shown = !hiddenTabs.includes(id);
                   const locked = shown && visibleNav.length <= 1;
                   return (

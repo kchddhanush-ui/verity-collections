@@ -716,6 +716,12 @@ html { color-scheme: light; background: var(--theme-canvas); }
 /* Mark the current choice with a check so it reads as "selected", not "hovered". */
 .lc-dropdown-option.is-selected::after { content:"✓"; margin-inline-start:auto; padding-inline-start:12px; color:var(--theme-accent); font-weight:800; }
 .lc-dropdown-option.is-disabled { color:var(--theme-subtle); cursor:default; font-weight:600; }
+/* Multi-select: a tick box before each option, so it reads as "pick several". */
+.lc-dropdown-option.is-check::before,
+.verity-console .court-options button.is-check::before { content:""; flex:none; inline-size:16px; block-size:16px; margin-inline-end:10px; border:1.5px solid var(--theme-subtle); border-radius:4px; background:var(--theme-raised); }
+.lc-dropdown-option.is-check.is-selected::before,
+.verity-console .court-options button.is-check.is-selected::before { border-color:var(--theme-accent); background:var(--theme-accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/12px no-repeat; }
+.lc-dropdown-option.is-check.is-selected::after { content:none; }
 .lc-dropdown-empty { margin:8px 10px; color:var(--theme-muted); font-size:13px; }
 /* Card containers must not clip an open menu. */
 .verity-console :is(.analytics-filters,.case-register-filters,.court-party-search,.advocate-tools,.analytics-panel):has(.lc-dropdown.is-open) { position:relative; z-index:40; overflow:visible !important; }

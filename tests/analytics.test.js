@@ -458,3 +458,16 @@ test("advocate spellings that differ only by honorifics, dots, spacing or case a
   // A case listing the same advocate twice counts once.
   assert.deepEqual(caseAdvocates(row(30, { petitioners: ["1) X Advocate- C.H.DODDEGOWDA", "2) Y Advocate- Sri. C H Doddegowda"] })).length, 1);
 });
+
+test("scopeCases takes several values per filter and filters by product", async () => {
+  const { scopeCases: scope, caseProducts, PRODUCT_MISSING } = await import("../src/lib/analytics.js");
+  const row = (id, court, year, product) => ({ id, hasDetails: true, product, data: { court, filing_date: `01-01-${year}` } });
+  const rows = [row(1, "MAYO HALL", 2025, "PL"), row(2, "CITY CIVIL", 2026, "SME"), row(3, "MAYO HALL", 2026, null), row(4, "KOLKATA", 2024, "LAP")];
+  assert.deepEqual(caseProducts(rows), ["LAP", "PL", "SME", PRODUCT_MISSING]);
+  assert.deepEqual(scope(rows, { product: ["PL", "SME"] }).map((r) => r.id), [1, 2]);
+  assert.deepEqual(scope(rows, { product: [PRODUCT_MISSING] }).map((r) => r.id), [3]);
+  assert.deepEqual(scope(rows, { court: ["MAYO HALL", "KOLKATA"] }).map((r) => r.id), [1, 3, 4]);
+  assert.deepEqual(scope(rows, { court: ["MAYO HALL"], year: ["2025", "2026"], product: ["PL"] }).map((r) => r.id), [1]);
+  assert.equal(scope(rows, { court: [], year: [], product: [] }).length, 4);
+  assert.deepEqual(caseProducts([row(5, "X", 2025, null)]), []);
+});
